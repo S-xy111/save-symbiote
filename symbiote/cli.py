@@ -187,6 +187,10 @@ def cmd_host(args):
             result = host.clear_player(args.world, backup_dir=args.backup_dir)
             print(json.dumps(result, ensure_ascii=False, indent=1))
             return 0
+        if args.host_cmd == "export":
+            result = host.export_player(args.world, force=args.force)
+            print(json.dumps(result, ensure_ascii=False, indent=1))
+            return 0
     except host.HostError as exc:
         print("中止: %s" % exc, file=sys.stderr)
         return 3
@@ -242,10 +246,11 @@ def build_parser():
     p.add_argument("--yes", action="store_true")
     p.set_defaults(func=cmd_rollback)
 
-    p = sub.add_parser("host", help="单人档主机玩家：show / set / clear")
+    p = sub.add_parser("host", help="单人档主机玩家：show / set / export / clear")
     p.add_argument("world")
-    p.add_argument("host_cmd", choices=["show", "set", "clear"])
+    p.add_argument("host_cmd", choices=["show", "set", "export", "clear"])
     p.add_argument("--player", help="玩家名或 UUID（set 用）")
+    p.add_argument("--force", action="store_true", help="export 时覆盖已存在的 playerdata")
     p.add_argument("--backup-dir")
     p.set_defaults(func=cmd_host)
 

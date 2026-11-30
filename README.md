@@ -1,14 +1,18 @@
 # Symbiote · 存档 UUID 迁移共生体
 
-> 迁移 Minecraft 存档时，"谁是谁"必须像共生体一样绑死：检查 → 映射 → 执行 → 验收 → 回滚，每一步都能验证、都能退回去。
+[![CI](https://github.com/S-xy111/save-symbiote/actions/workflows/ci.yml/badge.svg)](https://github.com/S-xy111/save-symbiote/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-这个工具是被一次真实的迁移事故逼出来的：世界从旧主机搬到新主机，UUID 映射看起来"成功"了，但玩家一进游戏发现**背包是别人的**。原因不是替换算法不努力，而是漏掉了四件事：
+迁移 Minecraft 存档时，让"谁是谁"始终对得上：**检查 → 映射 → 执行 → 验收 → 回滚**，每一步可验证、可退回。
+
+这个工具来自一次真实事故：世界从旧主机搬到新主机，UUID 替换看起来成功了，玩家进游戏却发现**背包是别人的**。原因不是替换算法不努力，而是漏掉了四件事：
 
 | 坑 | 现象 | Symbiote 的处理 |
 |---|---|---|
 | 单人档的主机玩家存在 `level.dat` 里 | 你是 A，进去却是 B 的 150 级存档 | `host show/set/clear` 直接管 `Data.Player` |
-| 工具只扫 `dat/mca`，跳过 `.snbt` | FTB 任务、FTB 队伍、领地全部留在旧 UUID 上 | 文本/NBT/区域三类一起处理，`.snbt`、`.cosarmor` 都覆盖 |
-| 单向替换模式"算不出来就静默跳过" | 命令返回成功，实际 0 替换 | 先 `plan` 出完整映射并校验，`verify` 复查残留 |
+| 大多数工具只扫 `dat/mca`，跳过 `.snbt` | FTB 任务、队伍、领地全留在旧 UUID 上 | 文本 / NBT / 区域文件一起处理，`.snbt`、`.cosarmor` 都覆盖 |
+| 单向替换"算不出来就静默跳过" | 命令返回成功，实际 0 替换 | 先 `plan` 出完整映射并校验，`apply` 后自动 `verify` |
 | 映射写错一行 | 两个人的数据合并成一份 | 旧/新 UUID 双向唯一性强制校验，重复直接拒绝 |
 
 ## 安装
@@ -16,147 +20,84 @@
 纯标准库，Python ≥ 3.9：
 
 ```bash
-git clone https://github.com/<you>/save-symbiote.git
+git clone https://github.com/S-xy111/save-symbiote.git
 cd save-symbiote
 python -m pip install -e .
 symbiote --version
 ```
 
-不装也能直接跑：`python -m symbiote ...`。
+不安装也能用：在仓库根目录执行 `python -m symbiote`。
 
-## 快速开始
-
-### 1. 先看清楚里面是谁（只读）
+## 60 秒上手
 
 ```bash
-symbiote inspect /path/to/world
+# 1) 看清里面是谁（只读）
+symbiote inspect "<世界路径>"
+
+# 2) 生成一份记事本可编辑的名单：一行一个玩家，只改第 3 列“新名字”
+symbiote roster "<世界路径>" --out players.txt
+
+# 3) 生成映射（先 --dry-run 看会改哪些文件）
+symbiote plan  "<世界路径>" --names players.txt --out map.csv
+symbiote apply "<世界路径>" --map map.csv --dry-run
+
+# 4) 正式执行：自动备份 + 替换 + 验收
+symbiote apply "<世界路径>" --map map.csv
 ```
 
-输出每个 UUID、玩家名、名字来源、类型判定，以及一句关键提示：
+`apply` 结束后会打印备份与清单位置；验收失败会以非 0 退出。
 
-```
-⚠ 这是单人存档：level.dat 里存着主机玩家 5da00c51-…
-  单人/局域网进入时，游戏永远加载这份数据，与登录账号的 UUID 无关。
-```
+## 命令一览
 
-名字来源依次取：FTB Teams 的 `player_name` → 服务器 `usercache.json` → 服务器 `logs`（`--logs` 指定）。三者都没有的 UUID 会被标成"缺名字来源"，`plan` 时直接报错，不会瞎猜。
+| 命令 | 作用 |
+|---|---|
+| `symbiote inspect <world>` | 只读：玩家、名字来源、UUID 类型、主机玩家 |
+| `symbiote roster <world> --out players.txt` | 生成记事本名单（UTF-8 BOM + CRLF） |
+| `symbiote plan <world> --names players.txt --out map.csv` | 按名单生成映射 |
+| `symbiote plan <world> --policy offline\|online\|mixed\|keep` | 按策略批量生成映射 |
+| `symbiote apply <world> --map map.csv [--dry-run]` | 备份 → 替换 → 改名 → 清单 → 验收 |
+| `symbiote verify <world> --map map.csv` | 只读：检查旧 UUID 是否还有残留 |
+| `symbiote rollback <world> --backup <dir> --yes` | 整体回滚（当前目录改名保留） |
+| `symbiote host show\|set\|export\|clear <world>` | 单人档主机玩家：查看 / 切换 / 导出到 playerdata / 删除 |
 
-### 2. 生成映射（不碰存档）
+完整参数、场景配方、故障排查见 **[逐步操作手册](docs/GUIDE.md)**。
 
-**最省事的方式：记事本改名字。** 先让工具生成一份名单：
+## 它保证什么
 
-```bash
-symbiote roster /path/to/world --out players.txt
-```
-
-`players.txt` 是 UTF-8 BOM + CRLF，双击就能用记事本打开，长这样：
-
-```
-# 列：旧UUID  旧名字  新名字  模式(offline/online/skip，可留空)
-14b3b591-4643-43a1-8325-80abc45487ee	XiLuo987	XiLuo987
-5da00c51-c7ed-483b-b997-b8a455eb8cd9	0025md6	0025md6
-8c483fd9-ea46-3ec2-987b-d6e3bc5d1bd4	28540	28540
-```
-
-你只需要改**第 3 列**：
-
-- 留空 = 沿用旧名字；
-- 改成新名字 = 按新名字重新算 UUID（离线服改名就是换 UUID，这正是 `offline-rename` 场景）；
-- 第 4 列写 `skip` = 这个玩家不动；写 `online` = 按正版查；写 `keep` = 保留旧 UUID；
-- `<未知>` 表示找不到名字，必须填成真实登录名，否则 `plan` 会报错。
-
-改完保存，直接生成映射：
-
-```bash
-symbiote plan /path/to/world --names players.txt --out map.csv
-```
-
-也可以不用名单，直接按策略批量算：
-
-```bash
-# 新服是纯离线：所有玩家 -> v3("OfflinePlayer:" + 名字)
-symbiote plan /path/to/world --policy offline --out map.csv
-
-# 新服是正版服：所有玩家 -> Mojang UUID
-symbiote plan /path/to/world --policy online --out map.csv --online
-
-# 正版+离线混合：名单里标注谁有正版
-symbiote plan /path/to/world --policy mixed --roster roster.csv --out map.csv --online
-
-# 名单格式（名字,premium|offline 或 名字,<uuid>）
-# Alice,premium
-# 28540,offline
-# Bob,5da00c51-c7ed-483b-b997-b8a455eb8cd9
-```
-
-`plan` 会把校验结果直接打出来：格式、版本位、新旧重复、旧 UUID 是否真的存在于存档。有 `错误:` 就返回非 0，`警告:` 不阻断但要人看一眼。
-
-### 3. 执行（自动备份 + 自动验收）
-
-```bash
-symbiote apply /path/to/world --map map.csv --dry-run   # 先看会改哪些文件
-symbiote apply /path/to/world --map map.csv
-```
-
-执行前会检查 `session.lock` 能否被独占——**服务器/游戏还开着就直接中止**。然后：
-
-1. 整体复制一份备份到 `<world>.symbiote-backup-<时间戳>`（含 sha256 清单）；
-2. 文本、NBT、区域文件逐个替换，区域文件是区块级解压→替换→重压缩→重建表头→回读校验；
-3. 文件名里的 UUID 一起改名；
-4. 写入 `symbiote-manifest.json`（映射、每个文件命中数、备份哈希）；
-5. 自动跑一次 `verify`，有残留就返回非 0。
-
-重复执行是幂等的：第二次跑命中数为 0。
-
-### 4. 复查与回滚
-
-```bash
-symbiote verify /path/to/world --map map.csv
-symbiote rollback /path/to/world --backup /path/to/world.symbiote-backup-20261130-193000 --yes
-```
-
-回滚会把当前目录改名成 `*.replaced-<时间戳>` 保留着，再把备份拷回来——不是"反向再跑一次"，因为启发式/批量替换本身不可逆。
-
-### 5. 单人档主机玩家
-
-```bash
-symbiote host show  /path/to/world
-symbiote host set   /path/to/world --player 0025md6     # 名字或 UUID
-symbiote host clear /path/to/world                     # 准备跑专用服务器
-```
-
-`set` 会把 `playerdata/<uuid>.dat` 的玩家 compound **原样**嫁接到 `level.dat`，只动这一段字节，种子、时间、世界设置都不碰；`clear` 则是删掉 `Data.Player`，专用服务器本来就不读它。
-
-## 它保证什么、不保证什么
-
-保证：
-
-- 只替换映射表里列出的旧 UUID，不做模糊匹配、不做"猜"；
-- 替换是**同时**进行的（正则一次扫描），不会出现 A→B 之后又被 B→C 二次命中；
+- 只替换映射表里列出的 UUID，不做模糊匹配、不做猜测；
+- 替换是**同时**进行的（一次正则扫描），不会 A→B 之后又被 B→C 二次命中；
 - 旧 UUID / 新 UUID 双向唯一，重复直接拒绝；
 - 区域文件重建后逐区块回读比对，解不开就报错；
-- 每一步都有备份和机器可读清单。
+- 每个动作都有备份和机器可读清单；
+- 重复执行幂等，第二次命中数为 0。
 
-不保证（必须另行处理）：
+## 它不做什么
 
-- **SQLite / H2 / MySQL 里的玩家数据**（LuckPerms、经济、领地插件）——工具不连数据库；
-- **JSON 文本里的 UUID 选择器**（数据包、命令方块）——它们在文本里会被替换，但语义是否正确要看具体用法；
-- **模组自定义二进制格式**——不认识就不动，`plan` 会提示哪些 UUID 没找到引用；
-- **正版/离线判定本身**——`plan` 只按你给的策略算，策略错了它不会替你纠正。
+- 不连数据库：LuckPerms、经济、领地插件的 SQLite/H2/MySQL 需要按各自文档处理；
+- 不判断"谁该是正版"——策略由你给，工具只负责算得准、改得全；
+- 不认识模组自定义二进制格式，遇到就跳过并在 `plan` 里提示；
+- 不做"反向重跑"式撤销，回滚只认备份。
 
-## 与 uuid-remapper 的关系
+## 设计要点
 
-`uuid-remapper` 是启发式查找替换，靠扩展名列表和 NBT 模式匹配；本工具走同一条路，但多做了三件事：**先出完整映射并校验**、**覆盖 `.snbt`/`.cosarmor` 与区域文件**、**把单人档主机玩家当成一等公民**。两者可以配合：uuid-remapper 处理标准文件，Symbiote 负责计划、验收，以及 `level.dat` 那一份。
+- **UUID 只按固定长度替换**：16 字节二进制、36 字符带连字符、32 字符十六进制，三种形态一次覆盖；NBT 里 `UUIDMost/UUIDLeast`、`[I; …]`、`TAG_String` 都能命中。
+- **区域文件按区块处理**：只重压缩真正命中的区块，其余保持原字节，重建后逐块校验。
+- **`level.dat` 嫁接**：直接把 `playerdata/<uuid>.dat` 的玩家 compound 原样搬进 `Data.Player`，不做 NBT 重序列化，避免丢类型信息。
+- **名字来源有优先级**：FTB Teams `player_name` → `usercache.json` → 日志；都没有就报错，不猜。
 
 ## 开发
 
 ```bash
-python -m pytest -q          # 22 个测试，含合成世界端到端
+python -m pip install -e . pytest
+python -m pytest -q      # 26 个测试，含合成世界端到端
 ```
 
-测试自己构造 `level.dat`、`playerdata`、`.snbt`、`.mca`（含 0 字节占位区域），覆盖：离线 UUID 向量、NBT 嫁接、区块重建、重复映射拒绝、幂等、回滚、锁检测。
+CI 覆盖 Ubuntu 3.10–3.13 与 Windows 3.9–3.13。
 
-CI 在 `.github/workflows/ci.yml`：Ubuntu + Windows × Python 3.9–3.13。
+## 文档
+
+- [逐步操作手册](docs/GUIDE.md) —— 从判断形态到回滚，每个场景的命令与验证点
+- [仓库与发布](docs/GITHUB.md) —— SSH 443 配置、推送、发版
 
 ## 许可
 

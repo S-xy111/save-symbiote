@@ -85,3 +85,34 @@ def clear_player(world: str, backup_dir: str | None = None) -> dict:
     shutil.copy2(level, bak)
     nbt.remove_player(level)
     return {"changed": True, "level_dat_backup": bak}
+
+
+def export_player(world: str, force: bool = False) -> dict:
+    """把 level.dat 里的主机玩家导出成 playerdata/<uuid>.dat。
+
+    单人档搬专用服务器时的缺口：主机数据常常只存在于 level.dat，
+    服务端只读 playerdata，不导出就会"清空"。
+    """
+    info = show(world)
+    if not info["has_player"]:
+        raise HostError("level.dat 里没有 Data.Player，没有可导出的数据")
+    uuid = info["uuid"]
+    payload = nbt.player_payload_from_level(os.path.join(world, "level.dat"))
+    folder = os.path.join(world, "playerdata")
+    os.makedirs(folder, exist_ok=True)
+    dest = os.path.join(folder, uuid + ".dat")
+    backup = None
+    if os.path.exists(dest):
+        if not force:
+            raise HostError("%s 已存在；确认要覆盖请加 --force" % dest)
+        backup = dest + ".bak-%s" % time.strftime("%Y%m%d-%H%M%S")
+        shutil.copy2(dest, backup)
+
+    body = b"\x0a\x00\x00" + payload  # 根 TAG_Compound，名为空
+    tmp = dest + ".symbiote-tmp"
+    import gzip
+
+    with open(tmp, "wb") as fh:
+        fh.write(gzip.compress(body, 6))
+    os.replace(tmp, dest)
+    return {"uuid": uuid, "written": dest, "backup": backup}

@@ -167,6 +167,18 @@ def player_compound(path: str) -> dict:
     return parse(data)[2]
 
 
+def player_payload_from_level(level_path: str) -> bytes:
+    """从 level.dat 取出 Data.Player 的完整字节（含结尾 0x00）。"""
+    data = read_bytes(level_path)
+    marker = b"\x0a\x00\x06Player"
+    idx = data.find(marker)
+    if idx < 0:
+        raise NBTError("level.dat has no Data.Player")
+    start = idx + len(marker)
+    end = skip(ROOT_TAG, data, start)
+    return data[start:end]
+
+
 def _write(path: str, data: bytes, compressed: bool) -> None:
     payload = gzip.compress(data, 6) if compressed else data
     tmp = path + ".symbiote-tmp"

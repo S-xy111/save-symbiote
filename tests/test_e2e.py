@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from symbiote import apply as apply_mod
-from symbiote import host, mapping, scan
+from symbiote import host, mapping, nbt, scan
 
 from . import helpers
 
@@ -133,6 +133,23 @@ class EndToEndTest(unittest.TestCase):
         result = apply_mod.rollback(self.world, bak)
         self.assertTrue(os.path.isfile(os.path.join(self.world, "playerdata", A_OLD + ".dat")))
         self.assertTrue(os.path.isdir(result["aside"]))
+
+    def test_host_export_from_level_dat_only(self):
+        world = os.path.join(self.tmp, "solo")
+        os.makedirs(world)
+        helpers.write_gzip(os.path.join(world, "level.dat"),
+                           helpers.level_dat(helpers.player(A_OLD, 39, inv_slots=33)))
+        result = host.export_player(world)
+        self.assertEqual(result["uuid"], A_OLD)
+        exported = os.path.join(world, "playerdata", A_OLD + ".dat")
+        self.assertTrue(os.path.isfile(exported))
+        player = nbt.player_compound(exported)
+        self.assertEqual(player["XpLevel"], 39)
+        self.assertEqual(len(player["Inventory"]), 33)
+
+        with self.assertRaises(host.HostError):
+            host.export_player(world)
+        self.assertTrue(host.export_player(world, force=True)["backup"])
 
 
 if __name__ == "__main__":
