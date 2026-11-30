@@ -48,8 +48,13 @@ def _count_bytes(data: bytes, pairs) -> dict:
 
 
 def discover(world: str) -> dict:
-    """返回 {uuid: {"name": str|None, "sources": [..]}} 以及单人主机 UUID。"""
+    """只发现"存档里真的有数据"的 UUID；usercache 仅用来补充名字。
+
+    这一点很重要：实例目录里的 usercache 往往混着别的服务器/别的世界的玩家，
+    如果把它们也算进来，名单里会凭空多出一堆没有数据的"幽灵玩家"。
+    """
     players: dict[str, dict] = {}
+    names: dict[str, str] = {}
 
     def touch(u, source):
         u = uuidutil.normalize(u)
@@ -80,24 +85,9 @@ def discover(world: str) -> dict:
                 text = open(os.path.join(teams, f), encoding="utf-8", errors="replace").read()
                 m = TEAM_NAME_RE.search(text)
                 if m:
-                    players[uuidutil.normalize(stem)]["name"] = m.group(1)
+                    names[uuidutil.normalize(stem)] = m.group(1)
             except OSError:
                 pass
-
-    for root in (world, os.path.dirname(world), os.path.dirname(os.path.dirname(world))):
-        path = os.path.join(root, "usercache.json")
-        if not os.path.isfile(path):
-            continue
-        try:
-            entries = json.load(open(path, encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        for entry in entries if isinstance(entries, list) else []:
-            u = entry.get("uuid")
-            if u and uuidutil.is_valid(u):
-                touch(u, "usercache")
-                info = players[uuidutil.normalize(u)]
-                info["name"] = info["name"] or entry.get("name")
 
     level = os.path.join(world, "level.dat")
     host = None
@@ -110,6 +100,22 @@ def discover(world: str) -> dict:
                 touch(host, "level.dat")
         except Exception:
             pass
+
+    for root in (world, os.path.dirname(world), os.path.dirname(os.path.dirname(world))):
+        path = os.path.join(root, "usercache.json")
+        if not os.path.isfile(path):
+            continue
+        try:
+            entries = json.load(open(path, encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for entry in entries if isinstance(entries, list) else []:
+            u, name = entry.get("uuid"), entry.get("name")
+            if u and uuidutil.is_valid(u) and name:
+                names.setdefault(uuidutil.normalize(u), name)
+
+    for u, info in players.items():
+        info["name"] = info["name"] or names.get(u)
 
     return {"players": players, "host": host}
 

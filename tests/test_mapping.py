@@ -51,5 +51,61 @@ class MappingTest(unittest.TestCase):
             self.assertEqual(again.entries[0].new, "33333333-3333-4333-8333-333333333333")
 
 
+class NamesFileTest(unittest.TestCase):
+    """记事本名单：一行一个玩家，只改“新名字”列。"""
+
+    def test_roundtrip_keeps_names(self):
+        import os
+        import tempfile
+        players = {"14b3b591-4643-43a1-8325-80abc45487ee": {"name": "XiLuo987"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "players.txt")
+            self.assertEqual(mapping.write_names(path, players), 1)
+            rows = mapping.load_names(path)
+            self.assertEqual(rows[0].old, "14b3b591-4643-43a1-8325-80abc45487ee")
+            self.assertEqual(rows[0].effective_name, "XiLuo987")
+            m = mapping.build_from_names(rows, "offline")
+            self.assertEqual(m.entries[0].new, uuidutil.offline_uuid("XiLuo987"))
+            self.assertFalse(m.problems)
+
+    def test_edited_name_changes_uuid(self):
+        import os
+        import tempfile
+        players = {"14b3b591-4643-43a1-8325-80abc45487ee": {"name": "旧名字"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "players.txt")
+            mapping.write_names(path, players)
+            text = open(path, encoding="utf-8-sig").read().replace("\t旧名字\t旧名字", "\t旧名字\t新名字")
+            open(path, "w", encoding="utf-8").write(text)
+            rows = mapping.load_names(path)
+            m = mapping.build_from_names(rows, "offline")
+            self.assertEqual(m.entries[0].new, uuidutil.offline_uuid("新名字"))
+            self.assertIn("renamed", m.entries[0].note)
+
+    def test_skip_mode(self):
+        import os
+        import tempfile
+        players = {"14b3b591-4643-43a1-8325-80abc45487ee": {"name": "XiLuo987"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "players.txt")
+            mapping.write_names(path, players, header=False)
+            text = open(path, encoding="utf-8-sig").read().replace("\n", "\tskip\n")
+            open(path, "w", encoding="utf-8").write(text)
+            rows = mapping.load_names(path)
+            m = mapping.build_from_names(rows, "offline")
+            self.assertEqual(len(m.entries), 0)
+
+    def test_unknown_placeholder_must_be_filled(self):
+        import os
+        import tempfile
+        players = {"14b3b591-4643-43a1-8325-80abc45487ee": {"name": None}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "players.txt")
+            mapping.write_names(path, players, header=False)
+            rows = mapping.load_names(path)
+            m = mapping.build_from_names(rows, "offline")
+            self.assertTrue(m.problems)
+
+
 if __name__ == "__main__":
     unittest.main()

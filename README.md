@@ -43,6 +43,36 @@ symbiote inspect /path/to/world
 
 ### 2. 生成映射（不碰存档）
 
+**最省事的方式：记事本改名字。** 先让工具生成一份名单：
+
+```bash
+symbiote roster /path/to/world --out players.txt
+```
+
+`players.txt` 是 UTF-8 BOM + CRLF，双击就能用记事本打开，长这样：
+
+```
+# 列：旧UUID  旧名字  新名字  模式(offline/online/skip，可留空)
+14b3b591-4643-43a1-8325-80abc45487ee	XiLuo987	XiLuo987
+5da00c51-c7ed-483b-b997-b8a455eb8cd9	0025md6	0025md6
+8c483fd9-ea46-3ec2-987b-d6e3bc5d1bd4	28540	28540
+```
+
+你只需要改**第 3 列**：
+
+- 留空 = 沿用旧名字；
+- 改成新名字 = 按新名字重新算 UUID（离线服改名就是换 UUID，这正是 `offline-rename` 场景）；
+- 第 4 列写 `skip` = 这个玩家不动；写 `online` = 按正版查；写 `keep` = 保留旧 UUID；
+- `<未知>` 表示找不到名字，必须填成真实登录名，否则 `plan` 会报错。
+
+改完保存，直接生成映射：
+
+```bash
+symbiote plan /path/to/world --names players.txt --out map.csv
+```
+
+也可以不用名单，直接按策略批量算：
+
 ```bash
 # 新服是纯离线：所有玩家 -> v3("OfflinePlayer:" + 名字)
 symbiote plan /path/to/world --policy offline --out map.csv

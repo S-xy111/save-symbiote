@@ -57,6 +57,19 @@ def cmd_inspect(args):
     return 0
 
 
+def cmd_roster(args):
+    info = scan.discover(args.world)
+    if args.logs:
+        for uuid, name in scan.logs_names(args.logs).items():
+            entry = info["players"].setdefault(uuid, {"name": None, "sources": []})
+            entry["name"] = entry["name"] or name
+    count = mapping_mod.write_names(args.out, info["players"], header=not args.no_header)
+    print("名单已写入：%s（%d 个玩家）" % (args.out, count))
+    print("用记事本改第 3 列（新名字），然后：")
+    print('  symbiote plan "%s" --names "%s" --out map.csv' % (args.world, args.out))
+    return 0
+
+
 def cmd_plan(args):
     info = scan.discover(args.world)
     resolver = uuidutil.MojangResolver()
@@ -68,8 +81,17 @@ def cmd_plan(args):
             return 2
         name, uuid = item.split("=", 1)
         assume[name.strip()] = uuid.strip()
-    result = mapping_mod.build(info["players"], args.policy, roster=roster,
-                               resolver=resolver, use_network=args.online, assume=assume)
+    try:
+        if args.names:
+            rows = mapping_mod.load_names(args.names)
+            result = mapping_mod.build_from_names(rows, default_policy=args.policy,
+                                                  resolver=resolver, use_network=args.online)
+        else:
+            result = mapping_mod.build(info["players"], args.policy, roster=roster,
+                                       resolver=resolver, use_network=args.online, assume=assume)
+    except (OSError, ValueError) as exc:
+        print("名单读取失败：%s" % exc, file=sys.stderr)
+        return 2
     if args.out:
         result.to_csv(args.out)
         print("映射表已写入：%s（%d 条）" % (args.out, len(result)))
@@ -183,9 +205,17 @@ def build_parser():
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_inspect)
 
-    p = sub.add_parser("plan", help="按策略生成映射表 CSV")
+    p = sub.add_parser("roster", help="生成记事本可编辑的玩家名单")
     p.add_argument("world")
-    p.add_argument("--policy", choices=["offline", "online", "mixed", "keep"], required=True)
+    p.add_argument("--out", required=True, help="输出 .txt（UTF-8 BOM，记事本直接打开）")
+    p.add_argument("--logs", help="服务器 logs 目录，补充名字")
+    p.add_argument("--no-header", action="store_true", help="不写注释头")
+    p.set_defaults(func=cmd_roster)
+
+    p = sub.add_parser("plan", help="按策略或名单生成映射表 CSV")
+    p.add_argument("world")
+    p.add_argument("--policy", choices=["offline", "online", "mixed", "keep"], default="offline")
+    p.add_argument("--names", help="记事本名单：旧UUID 旧名字 新名字 模式")
     p.add_argument("--out", help="输出 CSV")
     p.add_argument("--roster", help="名字,premium|offline 或 名字,<uuid>")
     p.add_argument("--assume", action="append", help="名字=UUID，强制指定目标 UUID")

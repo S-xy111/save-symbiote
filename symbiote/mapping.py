@@ -154,3 +154,96 @@ def load_roster(path: str) -> dict[str, str]:
                 continue
             roster[name] = value
     return roster
+
+
+# ---------------------------------------------------------------------------
+# 记事本名单：一行一个玩家，只需改“新名字”那一列
+# ---------------------------------------------------------------------------
+
+PLACEHOLDER = "<未知>"
+MODE_LABEL = {"offline": "离线", "online": "正版", "skip": "跳过", "keep": "不动"}
+
+
+@dataclass
+class NameRow:
+    old: str
+    old_name: str
+    new_name: str
+    mode: str = ""
+
+    @property
+    def effective_name(self) -> str:
+        return (self.new_name or self.old_name).strip()
+
+
+def write_names(path: str, players: dict, header: bool = True) -> int:
+    """把发现到的玩家写成记事本可编辑的名单。"""
+    lines = []
+    if header:
+        lines += [
+            "# symbiote 玩家名单（用记事本直接改“新名字”这一列）",
+            "# 列：旧UUID  旧名字  新名字  模式(offline/online/skip，可留空)",
+            "# 新名字留空 = 沿用旧名字；<未知> 必须填成真实名字，否则无法生成 UUID",
+            "# 本行以 # 开头是注释；改完保存后执行：symbiote plan <世界> --names 本文件 --out map.csv",
+            "",
+        ]
+    count = 0
+    for uuid in sorted(players):
+        info = players[uuid]
+        name = info.get("name") or PLACEHOLDER
+        lines.append("%s\t%s\t%s\t%s" % (uuid, name, name if name != PLACEHOLDER else "", ""))
+        count += 1
+    with open(path, "w", encoding="utf-8-sig", newline="\r\n") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return count
+
+
+def load_names(path: str) -> list[NameRow]:
+    rows = []
+    with open(path, encoding="utf-8-sig") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split()
+            if len(parts) < 1:
+                continue
+            if not uuidutil.is_valid(parts[0]):
+                raise ValueError("第 %d 行不是合法旧 UUID：%s" % (len(rows) + 1, line))
+            old = uuidutil.normalize(parts[0])
+            old_name = parts[1] if len(parts) > 1 and parts[1] != PLACEHOLDER else ""
+            new_name = parts[2] if len(parts) > 2 and parts[2] != PLACEHOLDER else ""
+            mode = parts[3].lower() if len(parts) > 3 else ""
+            if mode not in ("", "offline", "online", "skip", "keep"):
+                raise ValueError("第 %d 行模式只能是 offline/online/skip/keep：%s" % (len(rows) + 1, line))
+            rows.append(NameRow(old=old, old_name=old_name, new_name=new_name, mode=mode))
+    return rows
+
+
+def build_from_names(rows: list[NameRow], default_policy: str = "offline",
+                     resolver=None, use_network: bool = True) -> Mapping:
+    """按名单生成映射：新 UUID 由“新名字”决定，旧 UUID 原样作为键。"""
+    mapping = Mapping()
+    for row in rows:
+        mode = row.mode or default_policy
+        if mode == "skip":
+            continue
+        name = row.effective_name
+        if mode != "keep" and not name:
+            mapping.problems.append("%s 没有名字，无法生成 UUID（在名单里补上）" % row.old)
+            continue
+        if mode == "keep":
+            new, note = row.old, "keep"
+        elif mode == "online":
+            new = resolver.lookup(name, use_network) if resolver else None
+            note = "online"
+            if not new:
+                mapping.problems.append("查不到 %s 的正版 UUID（无正版/改过名/网络不可用）" % name)
+                continue
+        else:
+            new = uuidutil.offline_uuid(name)
+            note = "offline"
+        if row.old_name and name != row.old_name:
+            note += " renamed:%s->%s" % (row.old_name, name)
+        mapping.entries.append(Entry(old=row.old, new=new, player=name, note=note))
+    return validate(mapping)
