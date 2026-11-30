@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "symbiote"
+version = "0.1.0"
+description = "Minecraft 存档 UUID 迁移共生体：检查、映射、执行、验收、回滚"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "symbiote contributors" }]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Topic :: Games/Entertainment",
+]
+
+[project.scripts]
+symbiote = "symbiote.cli:main"
+
+[tool.setuptools]
+packages = ["symbiote"]
