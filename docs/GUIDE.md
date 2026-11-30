@@ -186,6 +186,53 @@ Bob,5da00c51-c7ed-483b-b997-b8a455eb8cd9
 
 输出的 `警告:` 不阻断，但要人看一眼，例如"新旧相同，属于空操作"、"旧 UUID 不在存档里"。
 
+### 3.4 只修一个玩家（服务器已经在跑，只有一个人掉数据）
+
+这是最常见的线上事故：服务器换了登录方式或名字，只有某个玩家的背包空了，其他人正常。**不要重跑整份映射**，只给这一个人写两行 CSV。
+
+**为什么不能用按名字重算的模式**：`--policy offline` / `list-to-offline` 会按名字重新算 UUID。如果这个人本来就是离线 UUID，算出来还是原来那个，等于没改；服务器实际给的是另一个 UUID，问题照旧。
+
+步骤：
+
+1. **停服**，并确认进程退出。
+2. **查服务器真实 UUID**（`logs\latest.log`）：
+
+   ```powershell
+   Select-String -Path ".\logs\*.log*" -Pattern "UUID of player <名字>"
+   ```
+
+   得到 `UUID of player Samsara is 0a1b-....`，记下后面那串。
+
+3. **确认存档里的旧 UUID**：看 `world\playerdata\` 下这个人对应哪个文件。常见两种：
+   - `c83dd4cd-2546-348a-a806-c616745eede9.dat`（已经按离线规则迁过一次）；
+   - `00000000-0000-3007-998f-fd4dd1c8aad4.dat`（更早的旧版存档）。
+4. **把服务器自动生成的空档案挪开**（不挪会"改名冲突"）：
+
+   ```
+   playerdata\<新UUID>.dat       -> .dat.empty
+   playerdata\<新UUID>.cosarmor  -> .cosarmor.empty
+   advancements\<新UUID>.json    -> .json.empty
+   stats\<新UUID>.json           -> .json.empty
+   ```
+
+5. **写 `map.csv`**（两列，一行）：
+
+   ```csv
+   c83dd4cd-2546-348a-a806-c616745eede9,<第2步查到的UUID>
+   ```
+
+6. **试跑 → 执行 → 验收**：
+
+   ```bash
+   symbiote apply "<世界>" --map map.csv --dry-run
+   symbiote apply "<世界>" --map map.csv
+   symbiote verify "<世界>" --map map.csv
+   ```
+
+7. 起服，让当事人登录，核对背包/等级/进度。
+
+注意：目标 UUID 取决于**当前**服务器配置（`online-mode`、代理、登录插件、皮肤站）。以后这些一变，UUID 就变，数据会再次"消失"，需要按同样方法再迁一次。给完全新手看的版本见 [BEGINNER.md](BEGINNER.md)。
+
 ---
 
 ## 4. 在副本上试跑
@@ -417,6 +464,63 @@ symbiote rollback "<世界路径>" --backup "<世界路径>.symbiote-backup-2026
 | 迁移清单 | 备份目录下 `symbiote-manifest.json` |
 | 备份哈希 | 备份目录下 `symbiote-backup.json` |
 | `level.dat` 单次备份 | `level.dat.host-<时间戳>.bak`（默认在世界目录，或 `--backup-dir`） |
+
+---
+
+## 11. 文件与归档约定
+
+迁移做多了，最大的问题不是技术，而是**同一个存档散成五份，不知道哪份能玩**。下面这套约定配合工具使用：
+
+```
+D:\mc\<启动器实例>\.minecraft\versions\<版本>\saves\<世界名>\   ← 唯一“能玩”的存档
+D:\MC-Archive\
+    backups\<日期>_<原因>\        ← 完整世界备份，一份一个目录
+    exports\                      ← 分发包 / 存档压缩包
+    packs\                        ← 整合包目录
+    level-dat-backups\            ← 历次 level.dat 小备份
+    logs\                         ← 迁移日志
+    notes\                        ← 映射表、名单
+    README.txt                    ← 写清楚每份是什么
+```
+
+规则：
+
+1. **能玩的只有一处**（启动器的 `saves`），其余全部进归档区。不要在桌面、下载目录、网盘同步目录里留副本。
+2. **备份目录名写清"日期_原因"**，例如 `2026-11-30_before-remap`、`2026-12-05_before-online-mode`。只写 `backup1` 这种名字，一个月后没人知道是哪一步的。
+3. **保留最近 3 份完整备份**，更早的删掉或挪到移动硬盘；`level.dat` 小备份很小，可以长期留。
+4. **每次迁移后在 `notes\` 留一份当时的 `map.csv`**，并在 `README.txt` 里追加一行：日期、改了什么、映射文件路径。
+5. **不要在同步盘里开服**（OneDrive、坚果云、网盘自动同步）。迁移中它一边同步一边写，文件会处于中间状态，`session.lock` 也挡不住。
+
+备份命令（同盘秒完成，跨盘按大小算时间，先确认目标路径）：
+
+```powershell
+$src  = "D:\mc\...\saves\新的世界"
+$dest = "D:\MC-Archive\backups\2026-12-05_before-online-mode"
+robocopy $src $dest /E /COPY:DAT /R:1 /W:1 /NP
+if ($LASTEXITCODE -ge 8) { throw "备份失败：$LASTEXITCODE" }
+(Get-ChildItem $src  -Recurse -File).Count
+(Get-ChildItem $dest -Recurse -File).Count
+```
+
+两边文件数一致、`level.dat` 的 `Get-FileHash` 一致，才算备份成功。
+
+---
+
+## 12. 一页速查
+
+| 我要做什么 | 命令 |
+|---|---|
+| 看存档里有谁、主机是谁 | `symbiote inspect "<世界>"` |
+| 生成记事本名单 | `symbiote roster "<世界>" --out players.txt` |
+| 按名单出映射 | `symbiote plan "<世界>" --names players.txt --out map.csv` |
+| 全员离线/正版 | `symbiote plan "<世界>" --policy offline\|online --out map.csv` |
+| 只看会改什么 | `symbiote apply "<世界>" --map map.csv --dry-run` |
+| 执行迁移 | `symbiote apply "<世界>" --map map.csv` |
+| 查残留 | `symbiote verify "<世界>" --map map.csv` |
+| 回滚 | `symbiote rollback "<世界>" --backup "<备份目录>" --yes` |
+| 单人档换主机 | `symbiote host set "<世界>" --player <名字或UUID>` |
+| 主机数据导出给服务器 | `symbiote host export "<世界>"` |
+| 单人档转服务器 | `symbiote host export` → `host clear` |
 
 ---
 
